@@ -15,7 +15,7 @@ name: package
 # MoyuZJ912 and UniXNU owners; Platforms/OnePlus/astonPkg is not in UniXNU/uefi-sheng either). The artifacts below therefore boot
 # nothing until that firmware exists; they are the kernel and payload only.
 
-one:
+on:
   workflow_dispatch:
     inputs:
       init_data:
