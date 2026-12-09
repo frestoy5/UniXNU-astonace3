@@ -81,6 +81,9 @@ roots = [
 
 [firmware]
 # Not used: the Ace 3 firmware is Mu-Silicium "aston", built by Ace3-UniXNU/scripts/build-ram-probe.sh.
+# That repository is not public (2026-12-09): Ace3-UniXNU returns 404 under both the MoyuZJ912 and UniXNU owners, and
+# UniXNU/uefi-sheng carries only the sheng (Xiaomi Pad 6S Pro) package. Until it exists, the package workflow produces the
+# kernel and payload but nothing that boots them.
 config = "aston"
 dsc = "Platforms/OnePlus/astonPkg/aston.dsc"
 fd = "Build/astonPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
@@ -102,8 +105,7 @@ panic_screen = true
 # (sheng-gpu-addon=1), the pack's fuel gauge (sheng-battery=2: bq28z610 on QUP2 SE0, read only) and scale 3 (421x927 points, the
 # physical size of an iPhone at 3x on this 452 ppi panel). The payload menu (.github/workflows/package.yml) also offers the same boot
 # at scale 2 and the first test's CPU display path, for comparison and as a fallback.
-# Not ported to this board yet: sheng-backlight (DCS brightness through the Iris7P bridge), sheng-adsp, sheng-audio, sheng-wifi,
-# sheng-bluetooth, sheng-usb.
+# Not ported to this board yet: sheng-audio, sheng-bluetooth, sheng-usb.
 kernel_args = [
   "-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
   "native-source-storage=1", "native-ufs-root=1",
@@ -112,18 +114,30 @@ kernel_args = [
   "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1",
   "sheng-aks=1", "offline-hid-input=1", "offline-hid-home=1",
   "sheng-touch=4", "sheng-touch-hid=1", "sheng-buttons=1", "sheng-log=1",
-  "sheng-smp=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-edge=1", "sheng-data-persist=2", "sheng-cpufreq=4",
+  "smp=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-edge=1", "sheng-data-persist=2", "sheng-cpufreq=4",
   # Brief touch boost; continuous display activity must not impose a CPU frequency floor.
   "sheng-cpufreq-boost-ms=80", "sheng-cpufreq-frame-ms=0",
-  # iOS stage A: no GPU arguments. The Adreno driver is linked (the board objects call into it) with the iPhone17,2 accelerator ABI;
-  # the Metal plugin is still bound to the iPad shared cache. The display is the CPU path the first iPadOS boot used.
+  # GPU (stage B), as on iPadOS b5bb234: the A740 powered with its GMU and SQE firmware and this phone's ZAP (sheng-gpu-power=9,
+  # sheng-gpu-metal=1, sheng-gpu-dcvs=1: GpuPowerProbe), each frame written by the GPU into the firmware framebuffer (sheng-fb-gpu=1
+  # for LegacyDisplayProbe, fb-gpu=1 for GopFramebuffer's presenter), 8-bit BGRA in the render server (fb-bgra=1, the Metal plugin)
+  # and the Metal -> Vulkan addon mounted (gpu-addon=1, zzy-native-gpu-addon-mount). The plugin writes QuartzCore's options only in a
+  # shared cache it knows (unixnu-patches/AdrenoMetal: the iPhone17,2 cache 1892D244 as well as the iPad's).
+  "sheng-gpu-power=9", "sheng-gpu-metal=1", "sheng-fb-gpu=1", "fb-gpu=1", "fb-bgra=1", "sheng-gpu-dcvs=1", "gpu-addon=1",
+  # UniXNU 47ec6a5 dropped the sheng- prefix from the arguments its drivers and patches read: smp (ArmCpu), vsync and vsync-fixed
+  # (GopFramebuffer), no-lc (zzyc-owner-skip-launch-constraints), data-reset (RamBlock). This board's own code keeps sheng-*.
   # The battery values come from the pack's fuel gauge (sheng-battery=2); charging itself is the battery manager in the audio DSP, so
   # the DSP is started (sheng-adsp=2, firmware read in place from modem_a, adspslpi 0x9ea00000 + 0x4880000 on this board).
   "sheng-battery=2", "sheng-adsp=2",
+  # Panel brightness: DCS 0x51 to the AA551 panel over DSI0 (AstonPanel.cpp) for the iOS brightness service (AppleARMBacklight.cpp).
+  "sheng-backlight=2",
+  # Wi-Fi: the reference board's mainline ath12k runtime (Ath12kWifi, WifiProbe/WifiNet, wpa_supplicant) on this phone's WCN7850
+  # (PCIe0, same pins and rails); firmware and this phone's board data from the root image object "Wifi" (package/WifiFirmware.c,
+  # scripts/make-aston-wifi-object.py), so none of it is in the build. The kernel carries the stack only with ASTON_WIFI=1.
+  "sheng-wifi=5",
   # No sheng-staged-apps: on 27 the deletable system apps come through the staged apps union, and a copy in Data makes the
   # first-boot migration install them as system app upgrades, which installd refuses ("System app upgrade is missing upgrade
   # entitlement"; iPadOS boot 6, DMLastMigrationResults success = false).
-  "sheng-no-lc=1", "sheng-vsync=60", "sheng-vsync-fixed=1", "sheng-disable-watchdogd=1", "sheng-lite=1",
+  "no-lc=1", "vsync=60", "vsync-fixed=1", "sheng-disable-watchdogd=1", "sheng-lite=1",
 ]
 
 [payload.runtime]
@@ -138,6 +152,22 @@ skip_setup = true
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
 # The iPadOS 27 wallpaper overlays name iPad paths; iOS has none yet.
 wallpapers = []
+# The Metal plugin (Turnip and metal2vulkan) in the GPU addon, without wallpapers.
+gpu_addon = true
+# Owner overlays of sealed system files, made from the OS image into the GPU addon (unixnu-patches/0003): configd's InterfaceNamer
+# with short wait timeouts, which the kernel mounts over its bundle (patches/xnu-12377/aston-interface-namer-overlay.patch).
+overlay_tool = "scripts/aston-runtime-overlays.py"
+# The Wi-Fi supplicant and its launchd job in the GPU addon, with the merged launchd cache (as the reference board). The WCN7850
+# firmware is not staged here: the kernel reads it from the root image object "Wifi".
+wifi_tool = "scripts/build-wifi-userspace.py"
+wifi_target = "ios27"
+wifi_launchd_cache = true
+wifi_bin_prefix = "wifi-bin"
+# launchd loads spaceattributiond (Settings > iPhone Storage sizes) only where the device tree has /filesystems e-apfs. That property
+# also turns on Enhanced APFS in the APFS kext (new volume format, volume fixups at mount, metadata crypto), so the board does not
+# set it; the merged cache drops the requirement for this job instead (unixnu-patches/0004). Boot 9: "Service cannot be loaded on
+# this hardware", every lookup of com.apple.spaceattributiond failed and Settings read Zero KB.
+launchd_job_device_tree = ["com.apple.spaceattributiond"]
 
 [payload.runtime.launchd_job_environment."com.apple.iconservices.iconservicesagent"]
 FORCE_SOFTWARE_RENDERER = "0"
@@ -147,7 +177,8 @@ CI_ENABLE_METAL_GPU = "0"
 title = "Install and boot"
 confirm = "ERASE all iOS user data and install again?"
 confirm_titles = ["Erase Data, skip Hello, boot", "Erase Data, show Hello, boot"]
-confirm_args = ["sheng-data-reset=1", "sheng-data-reset=2"]
+# RamBlock reads data-reset (UniXNU 47ec6a5); BootWatchdogPolicy.c reads it too.
+confirm_args = ["data-reset=1", "data-reset=2"]
 
 [payload.adt]
 chip_id = "8142"

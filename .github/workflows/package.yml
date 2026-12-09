@@ -9,6 +9,11 @@ name: package
 # to one device alone: download them, then delete the run. The Ace 3's own Adreno ZAP image (scripts/pull-aston-gpu-firmware.sh) may be
 # given as the base64 secret ASTON_A740_ZAP_B64; it must match the pin in scripts/data/aston-gpu-inputs.json. Without it the kernel
 # carries an empty ZAP image and the GPU stays off.
+#
+# What this workflow does NOT produce (2026-12-09): the Mu-Silicium "aston" UEFI firmware and the boot image. board.toml [firmware]
+# names Ace3-UniXNU/scripts/build-ram-probe.sh as their builder, and that repository is not public (404 for Ace3-UniXNU under the
+# MoyuZJ912 and UniXNU owners; Platforms/OnePlus/astonPkg is not in UniXNU/uefi-sheng either). The artifacts below therefore boot
+# nothing until that firmware exists; they are the kernel and payload only.
 
 on:
   workflow_dispatch:
@@ -49,11 +54,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
-          # UniXNU main as of 2026-11-07: the reference board's board code needs its ArmCpu (shared SPI dispatch,
-          # armcpu_spi_share/armcpu_spi_mask) and build-sheng-source-storage.py building BluetoothFirmware.c.
-          ref: 5dc00d201496a1e7a72d1f5db23f041eb94ace1c
+          # UniXNU main as of 2026-11-10: the 4K pager, union readdir and module load order fixes (f105b31), the root union's file
+          # system number (ee54dcd), the calendar from the kernel's build date (d830d23) and RamBlock 60a54ce. Its drivers and
+          # patches read the boot arguments without the sheng- prefix (47ec6a5; board.toml names the ones they read).
+          #
+          # This pin is required by unixnu-patches, not only preferred (checked 2026-12-09): on the older 5dc00d20 that branch
+          # ios27 used, 0003-runtime-overlay-tool.patch no longer applies (scripts/build-boot-runtime.py hunk at line 274);
+          # all four top-level patches apply here. Re-check the series against any new pin before moving it.
+          ref: 00f47f6875749dec49bb782718dff1de28006856
           path: UniXNU
-          submodules: recursive
+          submodules: false
+      - name: UniXNU submodules
+        # 47ec6a5 pins AppleKeyStoreState 6ff4f11d, which its repository does not have (2026-11-10). Every other submodule is
+        # checked out at its pin; AppleKeyStoreState at its pin when that can be fetched, else at its main 58e5461 (the pin only
+        # renamed boot arguments, and the driver reads none).
+        working-directory: UniXNU
+        run: |
+          for p in $(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}'); do
+            [ "$p" = drivers/AppleKeyStoreState ] && continue
+            git submodule update --init --recursive -- "$p"
+          done
+          if ! git submodule update --init --recursive -- drivers/AppleKeyStoreState; then
+            git -C drivers/AppleKeyStoreState fetch -q origin 58e5461ed3b751e4c91426b72d8686419abe9550
+            git -C drivers/AppleKeyStoreState checkout -q --detach 58e5461ed3b751e4c91426b72d8686419abe9550
+            # unixnu fetch and build run `git submodule update --init --recursive` themselves: record the fallback in this
+            # checkout's index (not committed), so they keep it instead of fetching the missing pin again.
+            git update-index --cacheinfo 160000,58e5461ed3b751e4c91426b72d8686419abe9550,drivers/AppleKeyStoreState
+            echo "::warning::AppleKeyStoreState at 58e5461 instead of the unfetchable pin"
+          fi
+          git submodule status --recursive | awk '{print $1, $2}' | head -40
       - uses: actions/checkout@v4
         # Only the panic-screen font of the payload's entry probe (patch-xnu-entry-probe.py reads it through UNIXNU_UEFI), from
         # the Mu-Silicium revision Ace3-UniXNU builds the aston firmware from.
@@ -114,9 +143,20 @@ jobs:
       - name: iOS 27 profile
         # UniXNU has no iOS profile: unixnu-patches/ adds ios-27.0.1-24A446 (iPhone17,2 D94AP, after markakash/UniXNU-ishtar
         # 0001/0002/0005/0009 with the lockdown board-id) to the pinned checkout, and lets a new seed keep the first-boot migration.
+        # XnuPrelink loads reviewed pins for the iPhone17,2 kernelcache (fa07057b) from its fixtures: UniXNU-ishtar's port of the
+        # iPad17,3 pins plus scripts/derive-fileset-pins.py's. Without them 206 kext calls bind to the unmapped-call stub.
+        # unixnu-patches/<component>/ patch that submodule: the Metal plugin's QuartzCore addresses keyed by shared cache, so the
+        # iPhone17,2 cache gets its own and an unknown one none (the plugin's iPad addresses would land 0x4000 off in QuartzCore's data).
         working-directory: UniXNU
         run: |
           for p in ../UniXNU-aston/unixnu-patches/*.patch; do echo "apply $p"; git apply "$p"; done
+          for d in ../UniXNU-aston/unixnu-patches/*/; do
+            c=$(basename "$d"); path=drivers/$c
+            [ -d "$path" ] || path=kits/$c
+            [ -d "$path" ] || { echo "no component checkout for $c"; exit 1; }
+            for p in "$d"*.patch; do echo "apply $p in $path"; git -C "$path" apply "$(pwd)/$p"; done
+          done
+          cp ../UniXNU-aston/scripts/fileset-24A446-d94ap-symbols.json kits/XnuPrelink/fixtures/
       - name: platform seed
         env:
           seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
@@ -183,6 +223,9 @@ jobs:
           # A new seed skips Setup but not the first-boot data migration (unixnu-patches/0002): the migration registers the
           # system apps and makes their app and group containers, which the iPadOS seed never got. The first boot is slow.
           UNIXNU_SEED_FIRST_BOOT_MIGRATION: "1"
+          # The Wi-Fi stack in the kernel (build-gop-legacy-display-27.py): room for its 75 KiB of __DATA comes from ShengUfs'
+          # scratch buffer, now allocated at run time. Its firmware is not part of this build (root image object "Wifi").
+          ASTON_WIFI: "1"
         run: |
           trap 'df -h . || true' EXIT
           ./unixnu defconfig aston_ios27_defconfig -D ../UniXNU-aston
@@ -194,15 +237,18 @@ jobs:
           ./unixnu build kernel payload -D ../UniXNU-aston "${args[@]}"
       - name: Ace 3 menu
         # The payload volume replaces the firmware's menu on this phone: keep "Switch to slot B" as the default.
-        # Variants of the same kernel and Data: the log-sys/log-power BootLog rows; a one-time rerun of the first-boot data migration
-        # (aston-migration-rerun.patch; no staged apps copy, which the migration refuses as system app upgrades); and the smallest board
-        # set (no DSP, no fuel gauge) as a fallback.
-        # iOS stage A has no GPU entry: the Adreno accelerator and the Metal plugin are bound to the iPad kernelcache and shared cache.
+        # Variants of the same kernel and Data: the BootLog rows of the sys, power, audio ([adsp]) and wifi (qrtr, which the DSP's
+        # battery manager uses) groups; deep idle 3 (unixnu-patches/ArmCpu: every core asks the hypervisor's PSCI for power-down
+        # states, with the cluster state; the default entry only reads PSCI, armcpu-idle=1); the display survey (aston-dpu=1,
+        # AstonDisplaySurvey.cpp: paced reads of what the boot chain left running on the display path, nothing written). The phone's
+        # menu shows about seven entries (2026-11-14: with ten, Install, Switch to slot B and Power off were below the screen), so
+        # deep idle 2 (armcpu-idle=2), the 402x874 window (aston-display=1) and the one-time rerun of the first-boot data migration
+        # (sheng-rerun-migration=1, aston-migration-rerun.patch) are out of the menu; the kernel still takes their arguments.
         run: |
           python3 UniXNU-aston/scripts/aston-payload-menu.py "$WORK/payload/payload.img" \
-            --variant "xnu-diag|iOS diag (logs)|log-sys=1 log-power=1" \
-            --variant "xnu-migrate|Rebuild app data (slow, once)|sheng-rerun-migration=1 log-sys=1 log-power=1" \
-            --variant "xnu-safe|iOS safe (no DSP, no gauge)|!sheng-battery !sheng-adsp log-sys=1 log-power=1"
+            --variant "xnu-diag|iOS diag (logs)|log-sys=1 log-power=1 log-audio=1 log-wifi=1" \
+            --variant "xnu-idle3|iOS deep idle 3 (test, logs)|armcpu-idle=3 log-sys=1 log-power=1 log-wifi=1" \
+            --variant "xnu-dpu|iOS display survey (logs)|aston-dpu=1 log-sys=1 log-power=1 log-wifi=1"
       - uses: actions/cache/save@v4
         if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/out/aston/ios-27.0.1-24A446/aston_ios27/runtime/data.dbr') != ''
         with:
@@ -230,6 +276,19 @@ jobs:
             ${{ env.WORK }}/tree/build/xnu/fileset-reference/*/*-build.log
             ${{ env.WORK }}/tree/build/xnu/fileset-reference/*/native-stubs.c
             ${{ env.WORK }}/tree/build/xnu/fileset-reference/*/omitted-unavailable-forced-exports.json
+      # A failed prelink can be rerun offline with emit_prelink.py and the iPhone17,2 kernelcache: the native kernel, the
+      # release reference it is matched with, and the pairing map, so one CI run is enough to bisect a layout or binding error.
+      - name: prelink inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prelink-inputs
+          retention-days: 3
+          include-hidden-files: true
+          path: |
+            ${{ env.WORK }}/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+            ${{ env.WORK }}/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf
+            ${{ env.WORK }}/kernel/.prelink-*/*.json
       - name: images
         uses: actions/upload-artifact@v4
         with:

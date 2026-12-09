@@ -87,6 +87,23 @@ extern volatile int native_gpu_addon3_stage __attribute__((weak_import));
 extern volatile int native_gpu_addon4_stage __attribute__((weak_import));
 extern volatile int native_gpu_addon4_status __attribute__((weak_import));
 extern volatile int native_gpu_addon5_stage __attribute__((weak_import));
+// aston: the InterfaceNamer overlay mount (patches/xnu-12377/aston-interface-namer-overlay.patch).
+extern volatile int aston_ifnamer_stage __attribute__((weak_import));
+extern volatile int aston_ifnamer_status __attribute__((weak_import));
+// aston: the display window (patches/xnu-12377/aston-display-window.patch, package/AstonDisplayWindow.cpp).
+extern uint32_t aston_display_window[6] __attribute__((weak_import));
+extern volatile int32_t aston_display_window_state __attribute__((weak_import));
+extern volatile int32_t aston_panel_stats[12] __attribute__((weak_import));
+extern volatile int32_t aston_soc_backup_stats[8] __attribute__((weak_import));
+extern volatile int32_t aston_storage_traits[3] __attribute__((weak_import));
+extern volatile int32_t aston_wifi_object_stats[5] __attribute__((weak_import));
+// ArmCpu's deep idle (unixnu-patches/ArmCpu/0001-psci-cpu-suspend-idle.patch, armcpu-idle).
+extern volatile int32_t armcpu_idle_info[4] __attribute__((weak_import));
+extern volatile uint32_t armcpu_idle_stats[8][16] __attribute__((weak_import));
+// The display path survey (AstonDisplaySurvey.cpp, aston-dpu=1).
+extern volatile int32_t aston_dpu_survey[16] __attribute__((weak_import));
+extern uint32_t *aston_dpu_dump __attribute__((weak_import));
+extern volatile uint32_t aston_dpu_dump_words __attribute__((weak_import));
 extern volatile int native_staged_union_stage __attribute__((weak_import));
 extern volatile int native_staged_union_status __attribute__((weak_import));
 extern volatile int native_gpu_addon5_status __attribute__((weak_import));
@@ -485,18 +502,92 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              aston_boot_screen_stats[2]);
     at = put(out, at, cap, row, sizeof row);
   }
+  // The display window (aston-display=1): origin, size and panel size in pixels (all zero: iOS sees the whole panel); border state
+  // (1 painted, <0 refused).
+  if (&aston_display_window && aston_display_window[2]) {
+    char row[96];
+    snprintf(row, sizeof row, "[display window] x=%u y=%u w=%u h=%u panel=%ux%u borders=%d", aston_display_window[0],
+             aston_display_window[1], aston_display_window[2], aston_display_window[3], aston_display_window[4], aston_display_window[5],
+             &aston_display_window_state ? (int)aston_display_window_state : 0);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  // The panel's DCS brightness (AstonPanel.cpp, sheng-backlight=2): stage, DSI HW_VERSION, DSI_CTRL, commands sent, timed out, last and
+  // longest command (us), last level; Android's backup level byte (AstonSocBackup.c): state, APID, owner EE, the byte at start, last level
+  // written, writes, failures, last error; storage devices marked internal (AstonStorageTraits.cpp): notification, marked, had one.
+  if (&aston_panel_stats || &aston_soc_backup_stats || &aston_storage_traits) {
+    char row[200];
+    const volatile int32_t *p = &aston_panel_stats ? aston_panel_stats : 0, *b = &aston_soc_backup_stats ? aston_soc_backup_stats : 0,
+                           *t = &aston_storage_traits ? aston_storage_traits : 0;
+    snprintf(row, sizeof row, "[aston] panel st=%d hw=%x ctrl=%x sent=%d tmo=%d us=%d/%d lvl=%d | soc st=%d apid=%d owner=%d cell0=%d last=%d "
+             "w=%d fail=%d err=%d | storage st=%d marked=%d had=%d",
+             p ? p[0] : 0, p ? p[1] : 0, p ? p[2] : 0, p ? p[6] : 0, p ? p[7] : 0, p ? p[8] : 0, p ? p[10] : 0, p ? p[9] : 0,
+             b ? b[0] : 0, b ? b[1] : 0, b ? b[2] : 0, b ? b[3] : 0, b ? b[4] : 0, b ? b[5] : 0, b ? b[6] : 0, b ? b[7] : 0,
+             t ? t[0] : 0, t ? t[1] : 0, t ? t[2] : 0);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  // The root image object "Wifi" (WifiFirmware.c): state (1 header valid; -1 no object, -2 read, -3 magic or count, -4 header digest),
+  // files in it, files served, digest mismatches, last error.
+  if (&aston_wifi_object_stats) {
+    char row[96];
+    snprintf(row, sizeof row, "[aston] wifi object st=%d files=%d served=%d bad=%d err=%d", aston_wifi_object_stats[0],
+             aston_wifi_object_stats[1], aston_wifi_object_stats[2], aston_wifi_object_stats[3], aston_wifi_object_stats[4]);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  // Deep idle: mode in effect, PSCI_VERSION, PSCI_FEATURES(CPU_SUSPEND), why it stopped; per core requests/powered down/returned/
+  // refused, milliseconds powered down, the latest wake after the deadline (us), cluster requests; then the hook's entries, those with
+  // the timer off, those whose deadline was under 1 ms/1-4 ms/4 ms-threshold away, and the farthest deadline (ms).
+  if (&armcpu_idle_info && &armcpu_idle_stats) {
+    char row[720];
+    int n = snprintf(row, sizeof row, "[idle] mode=%d psci=%x feat=%x stop=%d |", armcpu_idle_info[0], armcpu_idle_info[1],
+                     armcpu_idle_info[2], armcpu_idle_info[3]);
+    for (unsigned c = 0; c < 8 && n > 0 && n < (int)sizeof row; ++c) {
+      const volatile uint32_t *s = armcpu_idle_stats[c];
+      n += snprintf(row + n, sizeof row - (size_t)n, " c%u %u/%u/%u/%u %ums %uus k%u n%u/%u/%u/%u/%u f%u", c, s[0], s[1], s[2], s[3], s[7], s[5],
+                    s[6], s[8], s[9], s[10], s[11], s[12], s[13]);
+    }
+    at = put(out, at, cap, row, sizeof row);
+  }
+  // The display path survey (AstonDisplaySurvey.cpp): stage, words kept, segments, MDSS GDSCR, MDP clock CBCR, CTL 0 INTF/FETCH_PIPE/DSC/
+  // MERGE_3D active, CTL_TOP, its mixers; INTF_1 frame and tear interrupt counts over the microseconds of one sample. Then the kept
+  // registers, 96 rows of eight words per slot until all are out (rows of zeros left out): "[dpu-dump] <physical address> <words>".
+  if (&aston_dpu_survey && aston_dpu_survey[0]) {
+    char row[240];
+    snprintf(row, sizeof row, "[dpu] st=%d words=%d segs=%d gdsc=%x mdp=%x intf=%x pipes=%x dsc=%x m3d=%x top=%x lm=%x fc=%d/%d te=%d/%d us=%d",
+             aston_dpu_survey[0], aston_dpu_survey[1], aston_dpu_survey[2], aston_dpu_survey[3], aston_dpu_survey[4], aston_dpu_survey[5],
+             aston_dpu_survey[6], aston_dpu_survey[7], aston_dpu_survey[8], aston_dpu_survey[9], aston_dpu_survey[15], aston_dpu_survey[10],
+             aston_dpu_survey[11], aston_dpu_survey[12], aston_dpu_survey[13], aston_dpu_survey[14]);
+    at = put(out, at, cap, row, sizeof row);
+    static uint32_t dump_at, dump_in;   // the segment header being shown, words of it already shown
+    const uint32_t total = &aston_dpu_dump_words ? __atomic_load_n(&aston_dpu_dump_words, __ATOMIC_ACQUIRE) : 0;
+    const uint32_t *d = &aston_dpu_dump ? aston_dpu_dump : NULL;
+    for (unsigned rows = 0; d && total && dump_at + 2 <= total && rows < 96;) {
+      const uint32_t base = d[dump_at], count = d[dump_at + 1];
+      if (dump_in >= count || dump_at + 2 + count > total) {dump_at += 2 + count; dump_in = 0; continue;}
+      const uint32_t n = count - dump_in < 8 ? count - dump_in : 8, *w = d + dump_at + 2 + dump_in;
+      uint32_t any = 0;
+      for (uint32_t k = 0; k < n; ++k) any |= w[k];
+      if (any) {
+        int len = snprintf(row, sizeof row, "[dpu-dump] %08x", base + 4 * dump_in);
+        for (uint32_t k = 0; k < n && len > 0 && len < (int)sizeof row; ++k) len += snprintf(row + len, sizeof row - (size_t)len, " %08x", w[k]);
+        at = put(out, at, cap, row, sizeof row);
+        ++rows;
+      }
+      dump_in += n;
+    }
+  }
   // The payload's GPU addon (kern_exec.c native_gpu_addon_install): files in it (-1 none), written, already equal, failed, last error; then
   // the stage/status of the boot-time addon mounts (stage 5 = mounted and both entries visible): plugin, launchd job, wallpaper, audio, wallpaper floating layer
   // server plug-in.
   if (&native_gpu_addon_files && &native_gpu_addon_stage) {
     char row[180];
-    snprintf(row, sizeof row, "A files=%d wr=%d same=%d fail=%d err=%d mount=%d/%d mount2=%d/%d mount3=%d/%d mount4=%d/%d mount5=%d/%d",
+    snprintf(row, sizeof row, "A files=%d wr=%d same=%d fail=%d err=%d mount=%d/%d mount2=%d/%d mount3=%d/%d mount4=%d/%d mount5=%d/%d ifnamer=%d/%d",
              native_gpu_addon_files,
              native_gpu_addon_written, native_gpu_addon_same, native_gpu_addon_failed, native_gpu_addon_error, native_gpu_addon_stage,
              native_gpu_addon_status, native_gpu_addon2_stage, native_gpu_addon2_status, &native_gpu_addon3_stage ? native_gpu_addon3_stage : 0,
              &native_gpu_addon3_status ? native_gpu_addon3_status : 0, &native_gpu_addon4_stage ? native_gpu_addon4_stage : 0,
              &native_gpu_addon4_status ? native_gpu_addon4_status : 0, &native_gpu_addon5_stage ? native_gpu_addon5_stage : 0,
-             &native_gpu_addon5_status ? native_gpu_addon5_status : 0);
+             &native_gpu_addon5_status ? native_gpu_addon5_status : 0, &aston_ifnamer_stage ? aston_ifnamer_stage : 0,
+             &aston_ifnamer_status ? aston_ifnamer_status : 0);
     at = put(out, at, cap, row, sizeof row);
     // the staged system apps' union view over /Applications (owner-staged-apps=1): stage 5 = mounted, both entries visible
     snprintf(row, sizeof row, "[staged apps union] stage %d status %d", &native_staged_union_stage ? native_staged_union_stage : 0,

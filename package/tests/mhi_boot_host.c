@@ -99,7 +99,9 @@ int main(void)
 {
     Dev d;
     MhiBoot m;
-    const MhiIo io = {dev_read, dev_write, &d};
+    /* space 0 selects the MHIREGLEN register for the register-space size, which is what these cases model. Leaving it
+     * off read an indeterminate value; clang 18 (-Wextra) rejects that as -Wmissing-field-initializers. */
+    const MhiIo io = {dev_read, dev_write, &d, 0};
 
     /* A layout outside the register space is refused. */
     dev_init(&d); d.reg[MHI_BHIEOFF / 4] = 0xff0;

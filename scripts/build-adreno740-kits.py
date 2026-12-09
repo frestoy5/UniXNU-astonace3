@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Add the GMU kit and firmware planner objects to the NativeAdreno archive."""
-import hashlib, json, subprocess, sys
+import hashlib, json, os, subprocess, sys
 from pathlib import Path
 from kernel_target import TRIPLE
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,8 +71,19 @@ aston_local = ROOT / '.cache/firmware/aston-gpu'
 embedded = [('_native_adreno_firmware_image', 'qcom/gmu_gen70200.bin'),
             ('_native_adreno_sqe_firmware_image', 'qcom/a740_sqe.fw'),
             ('_native_adreno_zap_image', aston_zap)]
-assembly = ['.section __DATA_CONST,__const']
+# aston: the images (151 KiB) go to the native __TEXT, read only and without relocations. The iPhone17,2 collection has no room
+# for them in __DATA_CONST (125 KiB before AppleARMPlatform's constants) and 432 KiB to spare in the hole that takes the native
+# __TEXT (CI 42832522940's kernel run through XnuPrelink's Layout). ASTON_GPU_FIRMWARE=0 leaves every image empty for a build
+# without the GPU: NativeAdrenoFirmware refuses a zero length and GpuPowerProbe stops at the ZAP step.
+WITH_GPU_FIRMWARE = os.environ.get('ASTON_GPU_FIRMWARE') != '0'
+if not WITH_GPU_FIRMWARE:
+    print('GPU firmware not embedded (ASTON_GPU_FIRMWARE=0): the kernel carries empty GMU, SQE and ZAP images')
+assembly = ['.section __TEXT,__const']
 for label, key in embedded:
+    if not WITH_GPU_FIRMWARE:
+        assembly += ['.p2align 3', '.globl ' + label, label + ':', label + '_end:',
+                     '.globl ' + label + '_size', label + '_size:', '.quad 0']
+        continue
     if key == aston_zap:
         pin = aston_pins[key]
         path = aston_local / key

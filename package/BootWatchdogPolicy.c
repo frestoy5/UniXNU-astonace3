@@ -30,7 +30,9 @@ static const char lite_jobs[]=
  // obliteration is a data-wipe daemon with nothing to do here. iconservicesagent also dies in CI::GLContext::init, but disabling it leaves
  // the icons missing (seen on hardware), so the usual lite policy keeps it enabled. coreduetd keeps one thread above 50 % of a core for the whole boot
  // (the kernel's "burning CPU" report in i480 to i556), holding a big core and the P domain at its top clock.
- "com.apple.fairplayd.A2,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
+ // iPhone17,2 runs the same daemon as fairplayd.H2 (aston iOS boot 7: relaunched every 10 s, the launchd throttle, and Freeform's main
+ // thread blocked on its com.apple.fairplayd.versioned service "throttled by launchd" until the app watchdog killed it).
+ "com.apple.fairplayd.A2,com.apple.fairplayd.H2,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
  // Advice and statistics services with nothing to advise on here (untagged-3f2bd680: PerfPowerServices alone held 1.8 of 7 CPUs while it
  // wrote its power database, BackgroundShortcutRunner 0.3 to 0.5 all boot, duetexpertd 0.17 in Safari). Temporarily disabled to measure.
  "com.apple.PerfPowerServices,com.apple.PerfPowerServicesExtended,com.apple.perfpowermetricd,com.apple.siriinferenced,"
@@ -45,7 +47,7 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disab
 static char policy[2048],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
 
-// sheng-setup=1 or sheng-data-reset=2 (the install entry's "show Hello" choice): remove Setup's completion flags once, so this boot shows the Hello page.
+// sheng-setup=1 or data-reset=2 (the install entry's "show Hello" choice): remove Setup's completion flags once, so this boot shows the Hello page.
 // iPadOS writes them again when Setup finishes, so later boots do not show it. Absent files are fine.
 static int sheng_boot_setup_reset(proc_t p,uint64_t scratch) {
  static const char *const files[]={
@@ -84,7 +86,9 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  for(const char *c=jobs;*c;++c)if(!((*c>='a'&&*c<='z')||(*c>='A'&&*c<='Z')||(*c>='0'&&*c<='9')||*c=='.'||*c=='-'||*c==','))return EINVAL;
  int setup=0,reset=0;
  PE_parse_boot_argn("sheng-setup",&setup,sizeof(setup));
- PE_parse_boot_argn("sheng-data-reset",&reset,sizeof(reset));   // 2 = erase Data and show the Hello page; 1 = erase Data, Setup stays skipped
+ // 2 = erase Data and show the Hello page; 1 = erase Data, Setup stays skipped. RamBlock (UniXNU 47ec6a5 and later) reads data-reset;
+ // the former sheng-data-reset is still honoured here.
+ if(!PE_parse_boot_argn("data-reset",&reset,sizeof(reset)))PE_parse_boot_argn("sheng-data-reset",&reset,sizeof(reset));
  if(reset==2)setup=1;
  if(setup==1 && (error=sheng_boot_setup_reset(p,scratch))) {
   sheng_watchdog_policy_status=error;

@@ -500,7 +500,7 @@ extern void native_keystore_probe(void);
 extern void native_touch_probe(void);
 extern void sheng_cpufreq_probe(void);
 extern void sheng_gpu_power_probe(void);
-extern void sheng_wifi_probe(void);
+extern void sheng_wifi_probe(void) __attribute__((weak_import));  // absent without ASTON_WIFI=1
 extern void sheng_bluetooth_probe(void) __attribute__((weak_import));
 extern void sheng_usb_probe(void) __attribute__((weak_import));
 extern void sheng_adsp_probe(void);
@@ -510,13 +510,20 @@ extern void sheng_buttons_probe(void);
 extern void sheng_backlight_probe(void);
 extern "C" void sheng_dpu_probe(void);
 extern "C" void aston_boot_screen_probe(void);
+extern "C" void aston_halt_restart_install(void);
+extern "C" void aston_display_window_probe(void);
+extern "C" void aston_storage_traits_install(void);
+extern "C" void aston_dpu_survey_probe(void);
 void native_legacy_display_late_probe(void) {
+    aston_display_window_probe();  // aston-display=1: black panel borders around iOS's window (AstonDisplayWindow.cpp)
     aston_boot_screen_probe();  // first: the boot screen takes the framebuffer until iOS draws (AstonBootScreen.cpp)
+    aston_halt_restart_install();  // restart and power off through PSCI (AstonHaltRestart.c)
+    aston_storage_traits_install();  // block storage devices count as internal for Settings' storage sizes (AstonStorageTraits.cpp)
     native_keystore_probe();
     sheng_cpufreq_probe();
     sheng_gpu_power_probe();
     native_touch_probe();
-    sheng_wifi_probe();
+    if (sheng_wifi_probe) sheng_wifi_probe();
     if (sheng_bluetooth_probe) sheng_bluetooth_probe();
     if (sheng_usb_probe) sheng_usb_probe();
     sheng_adsp_probe();
@@ -525,6 +532,7 @@ void native_legacy_display_late_probe(void) {
     sheng_buttons_probe();
     sheng_backlight_probe();
     sheng_dpu_probe();
+    aston_dpu_survey_probe();  // aston-dpu=1: what the boot chain left running on the display path, read once (AstonDisplaySurvey.cpp)
     native_hid_input_probe();
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
