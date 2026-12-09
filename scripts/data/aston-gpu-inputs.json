@@ -4,8 +4,8 @@
     "files": {
       "qcom/sm8550/aston/a740_zap.mbn": {
         "bytes": 12088,
-        "sha256": "39dad2d75b234c2664a3d8435d32debc50c933825056e6badf40eb409e8a8bbb",
-        "source": "PJE110 ColorOS 15.0.0.870(CN01) vendor_b /firmware/a740_zap.mbn (read from the erofs image dumped in TWRP, 2026-11-08); its three segments equal a740_zap.mdt + .b00-.b02 joined (they differ only in padding)"
+        "sha256": "cde26fe60661e1486fe22f3df4244b601e325d3626fb55dfde236ff5fff7c1bf",
+        "source": "PJE110 ColorOS 16.0.5.1002(CN01) /vendor/firmware/a740_zap.mbn, read from the phone over adb root on 2026-12-09 (32-bit ELF, e_machine 164, 3 program headers). Replaces the 15.0.0.870 image the pin held before (39dad2d7), which was 12088 bytes too: the same length, a different signed image, as expected across ROM versions. The three segments still equal a740_zap.mdt + .b00-.b02 joined (they differ only in padding). Only the phone's own image is authenticated by TrustZone (PAS), so re-pull and re-pin after a ROM update."
       }
     }
   }
