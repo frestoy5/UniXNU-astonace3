@@ -7,4 +7,5 @@
 #
 # GPU ZAP shader, signed by OnePlus: read from the phone with scripts/pull-aston-gpu-firmware.sh into
 # .cache/firmware/aston-gpu/qcom/sm8550/aston/a740_zap.mbn and pinned in scripts/data/aston-gpu-inputs.json
-# (source: PJE110 ColorOS 15.0.0.870(CN01) /vendor/firmware/a740_zap.*). Not fetched by extract-files.py.
+# (re-read 2026-12-09 from PJE110_16.0.5.1002(CN01) /vendor/firmware/a740_zap.mbn over adb root; the
+# earlier pin came from ColorOS 15.0.0.870 and differed). Not fetched by extract-files.py.

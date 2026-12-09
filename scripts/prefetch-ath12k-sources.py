@@ -30,16 +30,26 @@ def main():
         if directory.exists():
             print(f'ok    {name}: {directory} exists')
             continue
-        git('clone', '--depth', '1', '--branch', source['ref'], '--filter=blob:none', '--no-checkout', source['url'], str(directory))
+        # Fetch the locked commit, not the named ref. A branch moves: releng/15.1
+        # advanced from the locked 95719d8 to 3eb35a58 and cloning --branch then
+        # fails the revision check below, while the tag that carries the locked
+        # commit (release/15.1.0-p6) is still reachable. Asking for the commit
+        # keeps the checkout at the pinned revision and records the ref only in
+        # the message.
+        git('init', '-q', str(directory))
+        git('-C', str(directory), 'remote', 'add', 'origin', source['url'])
+        git('-C', str(directory), 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', source['commit'])
+        # sparse-checkout before checkout, so the tree is materialised only for
+        # the locked paths (a checkout first would fill the whole worktree).
         git('-C', str(directory), 'sparse-checkout', 'set', '--no-cone', *source['paths'])
-        git('-C', str(directory), 'read-tree', '-mu', 'HEAD')
+        git('-C', str(directory), 'checkout', '-q', '--detach', 'FETCH_HEAD')
         head = subprocess.run(['git', '-C', str(directory), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
         if head != source['commit']:
-            raise SystemExit(f'{name}: {source["ref"]} is {head}, the lock expects {source["commit"]}')
+            raise SystemExit(f'{name}: fetched {head}, the lock expects {source["commit"]}')
         missing = [path for path in source['required'] if not (directory / path).is_file()]
         if missing:
             raise SystemExit(f'{name}: missing after checkout: {", ".join(missing)}')
-        print(f'fetch {name}: {source["ref"]} {head}, {len(source["required"])} required files present')
+        print(f'fetch {name}: {source["ref"]} -> {head}, {len(source["required"])} required files present')
     # Then the module's own fetch: the wpa_supplicant release archive (hash-checked and unpacked) and the identity check of every
     # source. The payload's runtime builds the supplicant (build-wifi-userspace.py, its prepare-supplicant.py only checks) before
     # the kernel build would run this through build-ath12k-wifi.py.

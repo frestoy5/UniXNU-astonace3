@@ -1,11 +1,14 @@
 schema_version = 2
 
-# OnePlus Ace 3 PJE110 (project 23801, OnePlus board name "aston"), SM8550-AB, 16 GiB / 512 GiB, ColorOS 15.0.0.870(CN01).
+# OnePlus Ace 3 PJE110 (project 23801, OnePlus board name "aston"), SM8550-AB, 16 GiB / 512 GiB.
+# Developed against ColorOS 15.0.0.870(CN01); the ZAP pin and the firmware paths were re-read on a
+# PJE110_16.0.5.1002(CN01) unit (Android 16) in 2026-12-09, where the same partition layout holds.
 # Derived from UniXNU-sheng 689400177f93219a38bd7cf5ae2e9f5782adc594 (Xiaomi Pad 6S Pro, the reference SM8550 board) and its
 # iPadOS 27.0.1 (24A446) chain. The iPadOS 17 chain of that board needs prelinked candidate kernels qualified on sheng hardware
 # (scripts/audit-mobile-graphics-legacy.py), which no other board can produce, so this board follows the 27 chain.
 # Branch ios27: the same board on iOS 27.0.1 (24A446) as iPhone17,2 (D94AP), the profile of unixnu-patches/ (after
-# markakash/UniXNU-ishtar, the SM8550 iOS 27 port). Stage A: CPU display, touch, keys, storage, battery and DSP; no GPU yet.
+# markakash/UniXNU-ishtar, the SM8550 iOS 27 port). Stage A was CPU display, touch, keys, storage, battery and DSP with no
+# GPU; stage B adds the GPU arguments of iPadOS b5bb234, DCS brightness, the Wi-Fi stack and PSCI deep idle (see [payload]).
 # The package keeps the reference kit name "sheng" (installed as kits/sheng) and the "sheng-*" boot argument names: the shared
 # scripts and drivers address the board kit by that name.
 [board]
